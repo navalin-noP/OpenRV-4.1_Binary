@@ -26,6 +26,14 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # MSYS2 removed this package on 7 Dec 2026. OpenRV dropped it too (PR 1556), but after v4.1.1 branched.
+      - name: Remove discontinued MSYS2 package
+        shell: bash
+        run: |
+          action=.github/actions/build-windows/action.yml
+          sed -i '/mingw-w64-x86_64-cmake-cmcldeps/d' "$action"
+          if grep -q cmcldeps "$action"; then echo "::error::Patch failed"; exit 1; fi
+
       - name: Enable extra decoders
         if: inputs.extra_decoders != ''
         shell: bash
