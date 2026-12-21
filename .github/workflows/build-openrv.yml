@@ -1,0 +1,77 @@
+name: Build OpenRV 4.1.1 (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      extra_decoders:
+        description: 'Optional licensed decoders, separated by semicolons (example: aac;dnxhd;hevc). Blank = OpenRV defaults.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: false
+    steps:
+      - name: Check out OpenRV v4.1.1
+        uses: actions/checkout@v6
+        with:
+          repository: AcademySoftwareFoundation/OpenRV
+          ref: v4.1.1
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Enable extra decoders
+        if: inputs.extra_decoders != ''
+        shell: bash
+        env:
+          DECODERS: ${{ inputs.extra_decoders }}
+        run: |
+          if [[ ! "$DECODERS" =~ ^[a-z0-9_]+(;[a-z0-9_]+)*$ ]]; then
+            echo "::error::Use lowercase decoder names separated by semicolons, with no spaces."
+            exit 1
+          fi
+          action=.github/actions/build-windows/action.yml
+          sed -i "s/-DRV_VFX_PLATFORM=/'-DRV_FFMPEG_NON_FREE_DECODERS_TO_ENABLE=$DECODERS' &/" "$action"
+          grep -F "RV_FFMPEG_NON_FREE_DECODERS_TO_ENABLE=$DECODERS" "$action"
+
+      # OpenRV's own CI recipe, with the settings it uses for its v4.1.1 Windows release build
+      - name: Build OpenRV
+        uses: ./.github/actions/build-windows
+        with:
+          build-type: Release
+          qt-version: '6.5.3'
+          python-version: '3.11'
+          cmake-version: '3.31.6'
+          vfx-platform: CY2025
+          msvc-component: '14.40.17.10.x86.x64'
+          msvc-compiler: '14.40.33807'
+
+      - name: Package
+        shell: pwsh
+        run: |
+          if (-not (Test-Path _install/bin/rv.exe)) { throw 'rv.exe was not produced' }
+          Rename-Item _install OpenRV-4.1.1-win64
+          7z a -tzip -mx=5 OpenRV-4.1.1-win64.zip OpenRV-4.1.1-win64
+          if ($LASTEXITCODE -ne 0) { throw '7-Zip failed' }
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenRV-4.1.1-win64
+          path: OpenRV-4.1.1-win64.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      # Runs after the upload, with build tools off PATH, so a missing DLL shows up here
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & .\OpenRV-4.1.1-win64\bin\rvls.exe -version
+          if ($LASTEXITCODE -ne 0) { throw "rvls.exe failed with exit code $LASTEXITCODE" }
